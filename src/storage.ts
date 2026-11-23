@@ -1,6 +1,17 @@
 import type { Card, CardMechanic, Legend } from './types'
 
 export type SeenCounts = Record<string, number>
+export interface CardTrackingRecord {
+  hidden: number
+  reactions: number
+  favorite: boolean
+}
+
+export interface CardTrackingFile {
+  version: 1
+  legends: Record<string, Record<string, CardTrackingRecord>>
+}
+
 export interface RiftboundDataCache {
   cards: Card[]
   legends: Legend[]
@@ -12,6 +23,7 @@ interface CacheEnvelope {
 }
 
 const COUNTS_KEY = 'hidden-and-action-counts'
+const COUNTS_MIGRATED_KEY = 'hidden-and-action-counts-migrated-to-file'
 const DATA_CACHE_KEY = 'hidden-and-action-riftbound-data-v9'
 const DATA_CACHE_TTL = 6 * 60 * 60 * 1000
 
@@ -38,12 +50,98 @@ export function loadSeenCounts(): SeenCounts {
   }
 }
 
-export function saveSeenCounts(counts: SeenCounts): void {
+export function hasMigratedSeenCounts(): boolean {
   try {
-    localStorage.setItem(COUNTS_KEY, JSON.stringify(counts))
+    return localStorage.getItem(COUNTS_MIGRATED_KEY) === 'true'
   } catch (error) {
-    console.error('Could not save card counters.', error)
+    console.error('Could not check the saved-counter migration status.', error)
+    return false
   }
+}
+
+export function markSeenCountsMigrated(): void {
+  try {
+    localStorage.setItem(COUNTS_MIGRATED_KEY, 'true')
+  } catch (error) {
+    console.error('Could not save the counter migration status.', error)
+  }
+}
+
+export function createEmptyCardTrackingFile(): CardTrackingFile {
+  return { version: 1, legends: {} }
+}
+
+function normalizeCardTrackingFile(value: unknown): CardTrackingFile | undefined {
+  if (!isRecord(value) || value.version !== 1 || !isRecord(value.legends)) return undefined
+
+  const legends: CardTrackingFile['legends'] = {}
+  for (const [legendId, cards] of Object.entries(value.legends)) {
+    if (!isRecord(cards)) return undefined
+    const records: Record<string, CardTrackingRecord> = {}
+    for (const [cardId, record] of Object.entries(cards)) {
+      if (!isRecord(record)) return undefined
+      const hidden = record.hidden
+      const reactions = record.reactions
+      if (typeof hidden !== 'number' || !Number.isInteger(hidden) || hidden < 0
+        || typeof reactions !== 'number' || !Number.isInteger(reactions) || reactions < 0
+        || typeof record.favorite !== 'boolean') return undefined
+      records[cardId] = { hidden, reactions, favorite: record.favorite }
+    }
+    legends[legendId] = records
+  }
+
+  return { version: 1, legends }
+}
+
+export async function loadCardTrackingFile(): Promise<CardTrackingFile> {
+  const response = await fetch('/api/tracking')
+  if (!response.ok) {
+    throw new Error(`Local tracking file could not be loaded (HTTP ${response.status}).`)
+  }
+
+  if (!response.headers.get('content-type')?.includes('application/json')) {
+    throw new Error('The local tracking API is not active. Stop other app servers and restart this app with npm run dev.')
+  }
+
+  const data: unknown = await response.json()
+  const tracking = normalizeCardTrackingFile(data)
+  if (!tracking) throw new Error('The local tracking file has an invalid format.')
+  return tracking
+}
+
+export async function saveCardTrackingFile(tracking: CardTrackingFile): Promise<void> {
+  const response = await fetch('/api/tracking', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(tracking),
+  })
+  if (!response.ok) {
+    throw new Error(`Local tracking file could not be saved (HTTP ${response.status}).`)
+  }
+}
+
+export function importLegacySeenCounts(
+  tracking: CardTrackingFile,
+  counts: SeenCounts,
+): boolean {
+  let hasImportedCounts = false
+  for (const [key, count] of Object.entries(counts)) {
+    const firstSeparator = key.indexOf(':')
+    const secondSeparator = key.indexOf(':', firstSeparator + 1)
+    if (firstSeparator < 1 || secondSeparator < 0) continue
+
+    const legendId = key.slice(0, firstSeparator)
+    const mechanic = key.slice(firstSeparator + 1, secondSeparator)
+    const cardId = key.slice(secondSeparator + 1)
+    if (!cardId || (mechanic !== 'Hidden' && mechanic !== 'Reaction')) continue
+
+    const records = tracking.legends[legendId] ??= {}
+    const record = records[cardId] ??= { hidden: 0, reactions: 0, favorite: false }
+    const field = mechanic === 'Hidden' ? 'hidden' : 'reactions'
+    record[field] = Math.max(record[field], count)
+    hasImportedCounts = true
+  }
+  return hasImportedCounts
 }
 
 export function loadCachedRiftboundData(

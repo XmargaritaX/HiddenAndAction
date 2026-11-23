@@ -1,11 +1,20 @@
 import './style.css'
 import { loadRiftboundData } from './api'
 import { DOMAIN_ICON_URLS } from './domain-icons'
-import { loadSeenCounts, saveSeenCounts, seenCountKey } from './storage'
+import {
+  createEmptyCardTrackingFile,
+  hasMigratedSeenCounts,
+  importLegacySeenCounts,
+  loadCardTrackingFile,
+  loadSeenCounts,
+  markSeenCountsMigrated,
+  saveCardTrackingFile,
+} from './storage'
+import type { CardTrackingFile, CardTrackingRecord } from './storage'
 import type { Card, CardMechanic, Legend } from './types'
 
-type Counts = Record<string, number>
 type ReactionFilter = 'all' | 'action' | 'reaction'
+type SaveStatus = 'ready' | 'saving' | 'saved' | 'error'
 
 function getApp(): HTMLDivElement {
   const element = document.querySelector<HTMLDivElement>('#app')
@@ -16,7 +25,7 @@ function getApp(): HTMLDivElement {
 const app = getApp()
 const RIOT_GLYPH_BASE = 'https://assetcdn.rgpub.io/public/live/riot-shared/player-experiences/riot-glyphs/rb/latest'
 
-let counts: Counts = loadSeenCounts()
+let trackingData: CardTrackingFile = createEmptyCardTrackingFile()
 let cards: Card[] = []
 let legends: Legend[] = []
 let selectedLegendId = ''
@@ -26,6 +35,9 @@ let sortBySeen = true
 let legendSearchOpen = false
 let legendSearchQuery = ''
 let energyThreshold = 0
+let saveStatus: SaveStatus = 'ready'
+let trackingRevision = 0
+let saveQueue: Promise<void> = Promise.resolve()
 
 function escapeHtml(value: string): string {
   return value.replace(/[&<>"']/g, (character) => ({
@@ -67,8 +79,54 @@ function isPlayable(card: Card, legend: Legend): boolean {
     && card.colors.every((color) => legend.colors.includes(color))
 }
 
-function countKey(legend: Legend, card: Card, mechanic: CardMechanic): string {
-  return seenCountKey(legend.id, mechanic, card.id)
+function getTrackingRecord(legendId: string, cardId: string): CardTrackingRecord {
+  return trackingData.legends[legendId]?.[cardId] ?? { hidden: 0, reactions: 0, favorite: false }
+}
+
+function getSeenCount(legendId: string, cardId: string, mechanic: CardMechanic): number {
+  const record = getTrackingRecord(legendId, cardId)
+  return mechanic === 'Hidden' ? record.hidden : record.reactions
+}
+
+function updateSaveStatus(status: SaveStatus): void {
+  saveStatus = status
+  const indicator = app.querySelector<HTMLSpanElement>('#save-status')
+  if (!indicator) return
+
+  indicator.dataset.state = status
+  indicator.textContent = status === 'saving'
+    ? 'SAVING JSON'
+    : status === 'saved'
+      ? 'JSON SAVED'
+      : status === 'error'
+        ? 'SAVE ERROR'
+        : 'LOCAL JSON'
+}
+
+function persistTrackingData(): void {
+  const revision = ++trackingRevision
+  const snapshot: CardTrackingFile = {
+    version: 1,
+    legends: Object.fromEntries(
+      Object.entries(trackingData.legends).map(([legendId, records]) => [
+        legendId,
+        Object.fromEntries(Object.entries(records).map(([cardId, record]) => [
+          cardId,
+          { ...record },
+        ])),
+      ]),
+    ),
+  }
+  updateSaveStatus('saving')
+  saveQueue = saveQueue
+    .then(() => saveCardTrackingFile(snapshot))
+    .then(() => {
+      if (revision === trackingRevision) updateSaveStatus('saved')
+    })
+    .catch((error: unknown) => {
+      console.error('Could not persist card tracking data.', error)
+      if (revision === trackingRevision) updateSaveStatus('error')
+    })
 }
 
 function renderColors(colors: Card['colors']): string {
@@ -174,7 +232,8 @@ function renderLegendOptions(query: string): string {
 }
 
 function renderCard(card: Card, legend: Legend, mechanic: CardMechanic): string {
-  const seen = counts[countKey(legend, card, mechanic)] ?? 0
+  const record = getTrackingRecord(legend.id, card.id)
+  const seen = getSeenCount(legend.id, card.id, mechanic)
   const imageUrl = safeImageUrl(card.imageUrl)
   const image = imageUrl
     ? `<img class="card-image" data-image-fallback="card" src="${escapeHtml(imageUrl)}" alt="${escapeHtml(card.name)} card image" loading="lazy" />`
@@ -186,6 +245,7 @@ function renderCard(card: Card, legend: Legend, mechanic: CardMechanic): string 
         ${image}
       </button>
       <div class="seen-controls">
+        <button type="button" class="favorite-button ${record.favorite ? 'is-favorite' : ''}" data-favorite="${escapeHtml(card.id)}" aria-label="${record.favorite ? 'Remove' : 'Mark'} ${escapeHtml(card.name)} as a favorite" aria-pressed="${record.favorite}" title="${record.favorite ? 'Remove favorite' : 'Mark as favorite'}">${record.favorite ? '★' : '☆'}</button>
         <div class="counter-controls">
           <button type="button" class="count-button" data-action="decrease" data-card="${escapeHtml(card.id)}" aria-label="Decrease times seen for ${escapeHtml(card.name)}" ${seen === 0 ? 'disabled' : ''}>−</button>
           <output aria-label="Times seen">${seen}</output>
@@ -277,8 +337,8 @@ function render() {
     : subtypeCards
   const filteredCards = costFilteredCards
     .sort((a, b) => {
-      if (sortBySeen) return (counts[countKey(legend, b, selectedMechanic)] ?? 0)
-        - (counts[countKey(legend, a, selectedMechanic)] ?? 0)
+      if (sortBySeen) return getSeenCount(legend.id, b.id, selectedMechanic)
+        - getSeenCount(legend.id, a.id, selectedMechanic)
         || a.cost - b.cost || a.name.localeCompare(b.name)
       return a.cost - b.cost || a.name.localeCompare(b.name)
     })
@@ -286,7 +346,7 @@ function render() {
   app.innerHTML = `
     <header class="topbar">
       <a class="brand" href="#" aria-label="Hidden & Reaction home"><img class="brand-logo" src="/brand-logo.png" alt="" aria-hidden="true" /><span class="brand-name">HIDDEN <i>&</i> REACTION</span></a>
-      <span class="topbar-note"><span class="live-dot"></span> MATCHUP GUIDE</span>
+      <span class="topbar-note"><span class="live-dot"></span> MATCHUP GUIDE <span class="save-status" id="save-status" data-state="${saveStatus}" aria-live="polite">${saveStatus === 'ready' ? 'LOCAL JSON' : saveStatus === 'saving' ? 'SAVING JSON' : saveStatus === 'saved' ? 'JSON SAVED' : 'SAVE ERROR'}</span></span>
     </header>
 
     <main class="workspace">
@@ -360,7 +420,7 @@ function render() {
         <div class="card-grid">
           ${filteredCards.length ? filteredCards.map((card) => renderCard(card, legend, selectedMechanic)).join('') : '<div class="no-cards">No cards of this type are available for this legend.</div>'}
         </div>
-        <p class="data-note"><span>i</span> Card data and images are provided by the <a href="https://github.com/KalimbaPro/riftbound-api" target="_blank" rel="noreferrer">community Riftbound API</a>, including Radiance cards from the official gallery. Counters are saved in this browser.</p>
+        <p class="data-note"><span>i</span> Card data and images are provided by the <a href="https://github.com/KalimbaPro/riftbound-api" target="_blank" rel="noreferrer">community Riftbound API</a>, including Radiance cards from the official gallery. Your counters and favorites are saved locally in <code>data/card-tracking.json</code>.</p>
       </section>
     </main>
     <footer>
@@ -381,7 +441,7 @@ function render() {
       <div class="privacy-content">
         <p class="eyebrow"><span>HIDDEN & REACTION</span> / SITE INFORMATION</p>
         <h2 id="privacy-title">Privacy</h2>
-        <p>Your seen-card counters are stored in this browser using local storage. They are not sent to this app's server.</p>
+        <p>Your seen-card counters and favorites are saved in the local <code>data/card-tracking.json</code> file by the development server running on this computer. They are not sent to a remote server.</p>
         <p>This app does not use accounts, analytics, or advertising cookies. It requests card data from the community Riftbound API and loads card images and fonts from their respective providers. Those providers may receive standard connection information when your browser makes a request.</p>
         <p>To report a bug, use <a href="https://github.com/XmargaritaX/HiddenAndAction/issues/new" target="_blank" rel="noreferrer">GitHub Issues</a>.</p>
       </div>
@@ -500,10 +560,25 @@ function render() {
       const card = cards.find((item) => item.id === button.dataset.card)
       if (!card) return
 
-      const key = countKey(legend, card, selectedMechanic)
-      const next = (counts[key] ?? 0) + (button.dataset.action === 'increase' ? 1 : -1)
-      counts[key] = Math.max(0, next)
-      saveSeenCounts(counts)
+      const records = trackingData.legends[legend.id] ??= {}
+      const record = records[card.id] ??= { hidden: 0, reactions: 0, favorite: false }
+      const field = selectedMechanic === 'Hidden' ? 'hidden' : 'reactions'
+      const next = record[field] + (button.dataset.action === 'increase' ? 1 : -1)
+      record[field] = Math.max(0, next)
+      persistTrackingData()
+      render()
+    })
+  })
+
+  app.querySelectorAll<HTMLButtonElement>('[data-favorite]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const card = cards.find((item) => item.id === button.dataset.favorite)
+      if (!card) return
+
+      const records = trackingData.legends[legend.id] ??= {}
+      const record = records[card.id] ??= { hidden: 0, reactions: 0, favorite: false }
+      record.favorite = !record.favorite
+      persistTrackingData()
       render()
     })
   })
@@ -576,8 +651,8 @@ function renderLoadError(error: unknown) {
   app.innerHTML = `
     <main class="error-state">
       <p class="eyebrow"><span>RIFTBOUND</span> / MATCHUP TRACKER</p>
-      <h1>Could not load cards.</h1>
-      <p>${escapeHtml(message)} Check your connection and try again.</p>
+      <h1>Could not load the tracker.</h1>
+      <p>${escapeHtml(message)} Check the local server and your connection, then try again.</p>
       <button type="button" class="sort-button" id="retry-button">RETRY</button>
     </main>
   `
@@ -585,16 +660,26 @@ function renderLoadError(error: unknown) {
 }
 
 async function loadData() {
-  app.innerHTML = '<main class="loading-state"><p class="eyebrow"><span>RIFTBOUND</span> / MATCHUP TRACKER</p><h1>Loading the card catalog...</h1><p>Connecting to the community Riftbound API</p></main>'
+  app.innerHTML = '<main class="loading-state"><p class="eyebrow"><span>RIFTBOUND</span> / MATCHUP TRACKER</p><h1>Loading the card catalog...</h1><p>Connecting to the community Riftbound API and local tracking file</p></main>'
 
   try {
-    const data = await loadRiftboundData()
+    const [data, savedTracking] = await Promise.all([
+      loadRiftboundData(),
+      loadCardTrackingFile(),
+    ])
     cards = data.cards
     legends = data.legends
     selectedLegendId = legends[0]?.id ?? ''
+    trackingData = savedTracking
+    if (!hasMigratedSeenCounts()) {
+      importLegacySeenCounts(trackingData, loadSeenCounts())
+      await saveCardTrackingFile(trackingData)
+      markSeenCountsMigrated()
+    }
+    saveStatus = 'saved'
     render()
   } catch (error) {
-    console.error('Could not load RiftCodex data.', error)
+    console.error('Could not load Riftbound cards or local tracking data.', error)
     renderLoadError(error)
   }
 }
