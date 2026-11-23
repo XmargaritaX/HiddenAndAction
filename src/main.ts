@@ -1,50 +1,31 @@
 import './style.css'
-import { loadRiftboundData } from './data'
+import { loadRiftboundData } from './api'
 import { DOMAIN_ICON_URLS } from './domain-icons'
+import { loadSeenCounts, saveSeenCounts, seenCountKey } from './storage'
 import type { Card, CardMechanic, Legend } from './types'
 
-const STORAGE_KEY = 'hidden-and-action-counts'
 type Counts = Record<string, number>
+type ReactionFilter = 'all' | 'action' | 'reaction'
 
 function getApp(): HTMLDivElement {
   const element = document.querySelector<HTMLDivElement>('#app')
-  if (!element) throw new Error('No se encontró el elemento #app')
+  if (!element) throw new Error('The #app element was not found.')
   return element
 }
 
 const app = getApp()
 const RIOT_GLYPH_BASE = 'https://assetcdn.rgpub.io/public/live/riot-shared/player-experiences/riot-glyphs/rb/latest'
 
-let counts = loadCounts()
+let counts: Counts = loadSeenCounts()
 let cards: Card[] = []
 let legends: Legend[] = []
 let selectedLegendId = ''
 let selectedMechanic: CardMechanic = 'Hidden'
+let reactionFilter: ReactionFilter = 'all'
 let sortBySeen = true
 let legendSearchOpen = false
 let legendSearchQuery = ''
-let maxEnergyFilter: number | null = null
-let maxPowerFilter: number | null = null
-
-function loadCounts(): Counts {
-  const saved = localStorage.getItem(STORAGE_KEY)
-  if (!saved) return {}
-
-  try {
-    const parsed: unknown = JSON.parse(saved)
-    if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
-      return Object.fromEntries(
-        Object.entries(parsed).filter(
-          ([, value]) => typeof value === 'number' && Number.isInteger(value) && value >= 0,
-        ),
-      ) as Counts
-    }
-  } catch (error) {
-    console.error('No se pudieron cargar los contadores guardados.', error)
-  }
-
-  return {}
-}
+let energyThreshold = 0
 
 function escapeHtml(value: string): string {
   return value.replace(/[&<>"']/g, (character) => ({
@@ -59,27 +40,35 @@ function escapeHtml(value: string): string {
 function safeImageUrl(value: string): string {
   try {
     const url = new URL(value)
-    if (url.protocol === 'https:' && url.hostname === 'cmsassets.rgpub.io') return url.href
+    if (url.protocol === 'https:') return url.href
   } catch {
     return ''
   }
   return ''
 }
 
-function saveCounts() {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(counts))
-}
+app.addEventListener('error', (event) => {
+  const image = event.target
+  if (!(image instanceof HTMLImageElement) || !image.dataset.imageFallback) return
+
+  const fallback = document.createElement('span')
+  fallback.className = `image-fallback image-fallback-${image.dataset.imageFallback}`
+  fallback.textContent = 'IMAGE UNAVAILABLE'
+  image.replaceWith(fallback)
+}, true)
 
 function currentLegend(): Legend | undefined {
   return legends.find((legend) => legend.id === selectedLegendId)
 }
 
 function isPlayable(card: Card, legend: Legend): boolean {
-  return card.colors.length > 0 && card.colors.every((color) => legend.colors.includes(color))
+  if (card.isSignature) return card.isSignatureOf === legend.id
+  return card.colors.length > 0
+    && card.colors.every((color) => legend.colors.includes(color))
 }
 
-function countKey(legend: Legend, card: Card): string {
-  return `${legend.id}:${card.id}`
+function countKey(legend: Legend, card: Card, mechanic: CardMechanic): string {
+  return seenCountKey(legend.id, mechanic, card.id)
 }
 
 function renderColors(colors: Card['colors']): string {
@@ -101,7 +90,7 @@ function renderEffect(text: string): string {
     /:rb_(rune_(?:fury|calm|mind|body|chaos|order|rainbow)|energy_([0-7])|might|exhaust):/gi,
     (_token, name: string, energy: string | undefined) => {
       if (energy !== undefined) {
-        return `<span class="energy-symbol" role="img" aria-label="${energy} de energía" title="${energy} de energía">${energy}</span>`
+        return `<span class="energy-symbol" role="img" aria-label="${energy} energy" title="${energy} energy">${energy}</span>`
       }
 
       const normalizedName = name.toLowerCase()
@@ -135,6 +124,9 @@ function legendCardFor(legend: Legend): Card | undefined {
 }
 
 function renderLegendCardDetails(legend: Legend, card: Card | undefined): string {
+  const signatureCard = legend.signatureCardId
+    ? cards.find((candidate) => candidate.id === legend.signatureCardId)
+    : undefined
   const name = card?.name ?? legend.name
   const rarity = card?.rarity
     ? `<span class="legend-card-chip">${escapeHtml(card.rarity)}</span>`
@@ -148,13 +140,16 @@ function renderLegendCardDetails(legend: Legend, card: Card | undefined): string
   const description = card?.effect
     ? `<section class="legend-card-description"><h3>Description</h3><p>${renderEffect(card.effect)}</p></section>`
     : ''
+  const signature = signatureCard
+    ? `<section class="legend-signature"><span>Signature ${escapeHtml(signatureCard.cardType)}</span><button type="button" data-open-card="${escapeHtml(signatureCard.id)}">${escapeHtml(signatureCard.name)} <b>${signatureCard.cost} ENERGY</b></button></section>`
+    : ''
   const tags = (card?.tags ?? []).map((tag) =>
     `<span class="modal-tag">${escapeHtml(tag)}</span>`,
   ).join('')
 
   return `
     <div class="selected-legend-info">
-      <span class="selected-legend-kicker">LEYENDA SELECCIONADA</span>
+      <span class="selected-legend-kicker">SELECTED LEGEND</span>
       <h2>${escapeHtml(name)}</h2>
       <div class="legend-card-chips">
         <span class="legend-card-chip">Legend</span>
@@ -163,6 +158,7 @@ function renderLegendCardDetails(legend: Legend, card: Card | undefined): string
       </div>
       ${tags ? `<div class="modal-tags">${tags}</div>` : ''}
       ${description}
+      ${signature}
     </div>
   `
 }
@@ -174,7 +170,7 @@ function renderLegendOptions(query: string): string {
   )
 
   if (matches.length === 0) {
-    return '<div class="legend-search-empty">No se encontraron leyendas.</div>'
+    return '<div class="legend-search-empty">No legends found.</div>'
   }
 
   return matches.map((legend) => `
@@ -191,23 +187,23 @@ function renderLegendOptions(query: string): string {
   `).join('')
 }
 
-function renderCard(card: Card, legend: Legend): string {
-  const seen = counts[countKey(legend, card)] ?? 0
+function renderCard(card: Card, legend: Legend, mechanic: CardMechanic): string {
+  const seen = counts[countKey(legend, card, mechanic)] ?? 0
   const imageUrl = safeImageUrl(card.imageUrl)
   const image = imageUrl
-    ? `<img class="card-image" src="${escapeHtml(imageUrl)}" alt="Imagen de ${escapeHtml(card.name)}" loading="lazy" />`
-    : '<div class="card-image card-image-missing" aria-label="Imagen no disponible">SIN<br />IMAGEN</div>'
+    ? `<img class="card-image" data-image-fallback="card" src="${escapeHtml(imageUrl)}" alt="${escapeHtml(card.name)} card image" loading="lazy" />`
+    : '<div class="card-image card-image-missing" aria-label="Image unavailable">NO<br />IMAGE</div>'
 
   return `
     <article class="card">
-      <button class="card-open" type="button" data-open-card="${escapeHtml(card.id)}" aria-label="Ver carta en grande: ${escapeHtml(card.name)}">
+      <button class="card-open" type="button" data-open-card="${escapeHtml(card.id)}" aria-label="View ${escapeHtml(card.name)} card">
         ${image}
       </button>
       <div class="seen-controls">
         <div class="counter-controls">
-          <button type="button" class="count-button" data-action="decrease" data-card="${escapeHtml(card.id)}" aria-label="Restar una vez vista de ${escapeHtml(card.name)}" ${seen === 0 ? 'disabled' : ''}>−</button>
-          <output aria-label="Veces vista">${seen}</output>
-          <button type="button" class="count-button count-add" data-action="increase" data-card="${escapeHtml(card.id)}" aria-label="Sumar una vez vista a ${escapeHtml(card.name)}">+</button>
+          <button type="button" class="count-button" data-action="decrease" data-card="${escapeHtml(card.id)}" aria-label="Decrease times seen for ${escapeHtml(card.name)}" ${seen === 0 ? 'disabled' : ''}>−</button>
+          <output aria-label="Times seen">${seen}</output>
+          <button type="button" class="count-button count-add" data-action="increase" data-card="${escapeHtml(card.id)}" aria-label="Increase times seen for ${escapeHtml(card.name)}">+</button>
         </div>
       </div>
     </article>
@@ -217,12 +213,12 @@ function renderCard(card: Card, legend: Legend): string {
 function openCardModal(card: Card) {
   const dialog = app.querySelector<HTMLDialogElement>('#card-modal')
   const content = app.querySelector<HTMLDivElement>('#card-modal-content')
-  if (!dialog || !content) throw new Error('No se encontró el modal de carta.')
+  if (!dialog || !content) throw new Error('The card details dialog was not found.')
 
   const imageUrl = safeImageUrl(card.imageUrl)
   const image = imageUrl
-    ? `<img class="modal-card-image" src="${escapeHtml(imageUrl)}" alt="Imagen de ${escapeHtml(card.name)}" />`
-    : '<div class="modal-image-missing">IMAGEN NO DISPONIBLE</div>'
+    ? `<img class="modal-card-image" data-image-fallback="modal" src="${escapeHtml(imageUrl)}" alt="${escapeHtml(card.name)}" />`
+    : '<div class="modal-image-missing">IMAGE UNAVAILABLE</div>'
   const colors = card.colors.map((color) => `
     <span class="modal-chip modal-domain-chip">
       <img class="domain-symbol" src="${DOMAIN_ICON_URLS[color]}" alt="" />
@@ -272,7 +268,7 @@ function render() {
   const legend = currentLegend()
 
   if (!legend) {
-    app.innerHTML = '<main class="empty-state"><h1>No hay leyendas disponibles</h1></main>'
+    app.innerHTML = '<main class="empty-state"><h1>No legends available</h1></main>'
     return
   }
 
@@ -283,69 +279,70 @@ function render() {
     && card.cardType.toLowerCase() !== 'legend'
     && isPlayable(card, legend),
   )
-  const mechanicCards = possibleCards.filter((card) => card.mechanics.includes(selectedMechanic))
-  const maxEnergy = Math.max(0, ...mechanicCards.map((card) => card.cost))
-  const maxPower = Math.max(0, ...mechanicCards.map((card) => card.powerCost ?? 0))
-  const effectiveEnergyLimit = Math.min(maxEnergyFilter ?? maxEnergy, maxEnergy)
-  const effectivePowerLimit = Math.min(maxPowerFilter ?? maxPower, maxPower)
-  const costFilteredCards = selectedMechanic === 'Reaction'
-    ? mechanicCards.filter((card) =>
-      card.cost <= effectiveEnergyLimit && (card.powerCost ?? 0) <= effectivePowerLimit,
-    )
+  const mechanicCards = selectedMechanic === 'Reaction'
+    ? possibleCards.filter((card) => card.mechanics.includes('Action') || card.mechanics.includes('Reaction'))
+    : possibleCards.filter((card) => card.mechanics.includes('Hidden'))
+  const subtypeCards = selectedMechanic === 'Reaction' && reactionFilter !== 'all'
+    ? mechanicCards.filter((card) => card.mechanics.includes(reactionFilter === 'action' ? 'Action' : 'Reaction'))
     : mechanicCards
+  const maxEnergyThreshold = Math.max(0, ...mechanicCards.map((card) => card.cost))
+  const costFilteredCards = selectedMechanic === 'Reaction'
+    ? subtypeCards.filter((card) => energyThreshold === 0 || card.cost <= energyThreshold)
+    : subtypeCards
   const filteredCards = costFilteredCards
     .sort((a, b) => {
-      if (sortBySeen) return (counts[countKey(legend, b)] ?? 0) - (counts[countKey(legend, a)] ?? 0)
+      if (sortBySeen) return (counts[countKey(legend, b, selectedMechanic)] ?? 0)
+        - (counts[countKey(legend, a, selectedMechanic)] ?? 0)
         || a.cost - b.cost || a.name.localeCompare(b.name)
       return a.cost - b.cost || a.name.localeCompare(b.name)
     })
 
   app.innerHTML = `
     <header class="topbar">
-      <a class="brand" href="#" aria-label="Hidden & Reaction, inicio"><span class="brand-mark">H<span>&</span>R</span><span class="brand-name">HIDDEN <i>&</i> REACTION</span></a>
-      <span class="topbar-note"><span class="live-dot"></span> GUÍA DE PARTIDA</span>
+      <a class="brand" href="#" aria-label="Hidden & Reaction home"><img class="brand-logo" src="/brand-logo.png" alt="" aria-hidden="true" /><span class="brand-name">HIDDEN <i>&</i> REACTION</span></a>
+      <span class="topbar-note"><span class="live-dot"></span> MATCHUP GUIDE</span>
     </header>
 
     <main>
       <section class="intro">
         <p class="eyebrow"><span>RIFTBOUND</span> / MATCHUP TRACKER</p>
-        <h1>Anticípate a la<br /><em>respuesta.</em></h1>
-        <p class="intro-copy">Consulta qué Hidden y Reactions puede jugar tu rival.<br class="desktop-break" /> Lleva la cuenta de lo que ya has visto.</p>
+        <h1>Stay ahead of<br /><em>the response.</em></h1>
+        <p class="intro-copy">Explore the Hidden, Actions, and Reactions your opponent may have.<br class="desktop-break" /> Keep track of the cards you have already seen.</p>
       </section>
 
-      <section class="matchup-panel" aria-label="Selección de enfrentamiento">
+      <section class="matchup-panel" aria-label="Matchup selection">
         <div class="matchup-panel-heading">
-          <div class="matchup-label"><span class="step-number">01</span><label for="legend-search">ELIGE LA LEYENDA RIVAL</label></div>
-          <p>Busca una leyenda para consultar sus Hidden y Reactions posibles.</p>
+          <div class="matchup-label"><span class="step-number">01</span><label for="legend-search">CHOOSE YOUR OPPONENT'S LEGEND</label></div>
+          <p>Find a legend to see their possible Hidden cards and showdown plays.</p>
         </div>
         <div class="matchup-layout">
           <div class="legend-picker">
-            <label class="picker-title" for="legend-search">Buscar leyenda</label>
+            <label class="picker-title" for="legend-search">Search legends</label>
             <div class="legend-search-wrap">
               <span class="search-icon" aria-hidden="true">⌕</span>
               <input
                 id="legend-search"
                 type="search"
                 role="combobox"
-                aria-label="Buscar leyenda rival"
+                aria-label="Search opponent legends"
                 aria-autocomplete="list"
                 aria-controls="legend-options"
                 aria-expanded="${legendSearchOpen}"
                 autocomplete="off"
-                placeholder="Ej. Ahri, Irelia..."
+                placeholder="e.g. Ahri, Irelia..."
                 value="${escapeHtml(legendSearchOpen ? legendSearchQuery : legend.name)}"
               />
               <div class="legend-options" id="legend-options" role="listbox" ${legendSearchOpen ? '' : 'hidden'}>
                 ${renderLegendOptions(legendSearchOpen ? legendSearchQuery : '')}
               </div>
             </div>
-            <p class="picker-hint">Escribe para filtrar la lista de leyendas.</p>
+            <p class="picker-hint">Type to filter the legend list.</p>
           </div>
           <div class="selected-legend">
-            <button type="button" class="selected-legend-art" data-open-art="legend:${escapeHtml(legend.id)}" aria-label="Ver detalle de la carta de ${escapeHtml(legend.name)}">
+            <button type="button" class="selected-legend-art" data-open-art="legend:${escapeHtml(legend.id)}" aria-label="View ${escapeHtml(legend.name)} card details">
               ${safeImageUrl(legend.imageUrl)
-                ? `<img src="${escapeHtml(safeImageUrl(legend.imageUrl))}" alt="Carta de ${escapeHtml(legend.name)}" />`
-                : '<span class="matchup-card-missing">IMAGEN NO DISPONIBLE</span>'}
+                ? `<img data-image-fallback="legend" src="${escapeHtml(safeImageUrl(legend.imageUrl))}" alt="${escapeHtml(legend.name)} legend card" />`
+                : '<span class="matchup-card-missing">IMAGE UNAVAILABLE</span>'}
               <span class="art-zoom" aria-hidden="true">↗</span>
             </button>
             ${renderLegendCardDetails(legend, legendCardFor(legend))}
@@ -355,33 +352,67 @@ function render() {
 
       <section class="cards-section">
         <div class="section-heading">
-          <div><p class="eyebrow"><span>02</span> / CARTAS POSIBLES</p><h2>¿Qué puede tener?</h2></div>
-          <button type="button" class="sort-button ${sortBySeen ? 'is-active' : ''}" id="sort-button"><span class="sort-icon">↕</span> ${sortBySeen ? 'MÁS VISTAS' : 'ORDENAR: COSTE'}</button>
+          <div><p class="eyebrow"><span>02</span> / POSSIBLE CARDS</p><h2>What could they have?</h2></div>
+          <button type="button" class="sort-button ${sortBySeen ? 'is-active' : ''}" id="sort-button"><span class="sort-icon">↕</span> ${sortBySeen ? 'MOST SEEN' : 'SORT: COST'}</button>
         </div>
-        ${selectedMechanic === 'Reaction' ? `<div class="cost-filters" aria-label="Filtrar por coste">
-          <label class="range-filter" for="energy-filter">
-            <span>ENERGÍA <small>HASTA</small> <output id="energy-filter-value">${effectiveEnergyLimit}</output></span>
-            <input id="energy-filter" type="range" min="0" max="${maxEnergy}" value="${effectiveEnergyLimit}" />
-          </label>
-          <label class="range-filter" for="power-filter">
-            <span>PODER <small>HASTA</small> <output id="power-filter-value">${effectivePowerLimit}</output></span>
-            <input id="power-filter" type="range" min="0" max="${maxPower}" value="${effectivePowerLimit}" />
-          </label>
+        <div class="mechanic-tabs" role="tablist" aria-label="Card type">
+          <button type="button" class="mechanic-tab mechanic-tab-hidden ${selectedMechanic === 'Hidden' ? 'is-active' : ''}" data-filter="Hidden" role="tab" aria-selected="${selectedMechanic === 'Hidden'}">
+            <span class="mechanic-tab-title">Hidden</span>
+            <span class="mechanic-tab-count">${possibleCards.filter((card) => card.mechanics.includes('Hidden')).length}</span>
+          </button>
+          <button type="button" class="mechanic-tab mechanic-tab-reaction ${selectedMechanic === 'Reaction' ? 'is-active' : ''}" data-filter="Reaction" role="tab" aria-selected="${selectedMechanic === 'Reaction'}">
+            <span class="mechanic-tab-title">Reactions</span>
+            <span class="mechanic-tab-count">${mechanicCards.length}</span>
+          </button>
+        </div>
+        ${selectedMechanic === 'Reaction' ? `<div class="reaction-toolbar">
+          <div class="reaction-subfilters" role="group" aria-label="Filter Actions and Reactions">
+            <button type="button" class="subfilter-button ${reactionFilter === 'all' ? 'is-active' : ''}" data-reaction-filter="all">Both <span>${mechanicCards.length}</span></button>
+            <button type="button" class="subfilter-button ${reactionFilter === 'action' ? 'is-active' : ''}" data-reaction-filter="action">Actions <span>${mechanicCards.filter((card) => card.mechanics.includes('Action')).length}</span></button>
+            <button type="button" class="subfilter-button ${reactionFilter === 'reaction' ? 'is-active' : ''}" data-reaction-filter="reaction">Reactions <span>${mechanicCards.filter((card) => card.mechanics.includes('Reaction')).length}</span></button>
+          </div>
+          <div class="cost-filters" aria-label="Filter by energy cost">
+            <div class="cost-filter-group energy-filter-group">
+              <span class="cost-filter-title" id="energy-filter-title">Energy cost</span>
+              <div class="energy-stepper" role="group" aria-labelledby="energy-filter-title">
+                <span class="energy-comparator" aria-hidden="true">≤</span>
+                <button type="button" class="stepper-button" data-energy-step="-1" aria-label="Decrease energy threshold" ${energyThreshold === 0 ? 'disabled' : ''}>−</button>
+                <input id="energy-filter" class="stepper-value" type="number" min="0" max="${maxEnergyThreshold}" step="1" value="${energyThreshold}" aria-label="Maximum energy cost; zero includes any cost" />
+                <button type="button" class="stepper-button" data-energy-step="1" aria-label="Increase energy threshold" ${energyThreshold >= maxEnergyThreshold ? 'disabled' : ''}>+</button>
+              </div>
+              <p class="filter-hint">0 = any energy cost; otherwise, cards must cost this amount or less.</p>
+            </div>
+          </div>
         </div>` : ''}
-        <div class="filters" role="group" aria-label="Filtrar por tipo de carta">
-          <button type="button" class="filter-button ${selectedMechanic === 'Hidden' ? 'is-active' : ''}" data-filter="Hidden">Hidden <span>${possibleCards.filter((card) => card.mechanics.includes('Hidden')).length}</span></button>
-          <button type="button" class="filter-button ${selectedMechanic === 'Reaction' ? 'is-active' : ''}" data-filter="Reaction">Reactions <span>${selectedMechanic === 'Reaction' ? costFilteredCards.length : mechanicCards.filter((card) => card.mechanics.includes('Reaction')).length}</span></button>
-        </div>
+        <div class="results-summary" aria-live="polite"><span>${filteredCards.length} ${filteredCards.length === 1 ? 'possible card' : 'possible cards'}</span><span>${selectedMechanic === 'Hidden' ? 'HIDDEN WINDOW' : reactionFilter === 'all' ? 'ACTIONS + REACTIONS' : reactionFilter === 'action' ? 'ACTIONS' : 'REACTIONS'}</span></div>
         <div class="card-grid">
-          ${filteredCards.length ? filteredCards.map((card) => renderCard(card, legend)).join('') : '<div class="no-cards">No hay cartas de este tipo para esta leyenda.</div>'}
+          ${filteredCards.length ? filteredCards.map((card) => renderCard(card, legend, selectedMechanic)).join('') : '<div class="no-cards">No cards of this type are available for this legend.</div>'}
         </div>
-        <p class="data-note"><span>i</span> Datos de cartas desde la <a href="https://github.com/KalimbaPro/riftbound-api" target="_blank" rel="noreferrer">API comunitaria de Riftbound</a>, con cartas de Radiance de la galería oficial. Los contadores se guardan en este navegador.</p>
+        <p class="data-note"><span>i</span> Card data and images are provided by the <a href="https://github.com/KalimbaPro/riftbound-api" target="_blank" rel="noreferrer">community Riftbound API</a>, including Radiance cards from the official gallery. Counters are saved in this browser.</p>
       </section>
     </main>
-    <footer><span>HIDDEN <i>&</i> REACTION</span><span>DATOS E IMÁGENES: RIFTCODEX</span></footer>
-    <dialog class="card-modal" id="card-modal" aria-label="Detalle de carta">
-      <button class="modal-close" id="modal-close" type="button" aria-label="Cerrar">×</button>
+    <footer>
+      <span>HIDDEN <i>&</i> REACTION</span>
+      <nav class="footer-links" aria-label="Site information">
+        <a href="https://github.com/XmargaritaX/HiddenAndAction/issues/new" target="_blank" rel="noreferrer">Report a bug</a>
+        <button type="button" id="privacy-open">Privacy</button>
+        <span>Card data: RiftCodex</span>
+        <span>© ${new Date().getFullYear()} Hidden & Reaction</span>
+      </nav>
+    </footer>
+    <dialog class="card-modal" id="card-modal" aria-label="Card details">
+      <button class="modal-close" id="modal-close" type="button" aria-label="Close">×</button>
       <div id="card-modal-content"></div>
+    </dialog>
+    <dialog class="privacy-modal" id="privacy-modal" aria-labelledby="privacy-title">
+      <button class="modal-close" id="privacy-close" type="button" aria-label="Close privacy information">×</button>
+      <div class="privacy-content">
+        <p class="eyebrow"><span>HIDDEN & REACTION</span> / SITE INFORMATION</p>
+        <h2 id="privacy-title">Privacy</h2>
+        <p>Your seen-card counters are stored in this browser using local storage. They are not sent to this app's server.</p>
+        <p>This app does not use accounts, analytics, or advertising cookies. It requests card data from the community Riftbound API and loads card images and fonts from their respective providers. Those providers may receive standard connection information when your browser makes a request.</p>
+        <p>To report a bug, use <a href="https://github.com/XmargaritaX/HiddenAndAction/issues/new" target="_blank" rel="noreferrer">GitHub Issues</a>.</p>
+      </div>
     </dialog>
   `
 
@@ -452,19 +483,38 @@ function render() {
     render()
   })
 
-  app.querySelector<HTMLInputElement>('#energy-filter')?.addEventListener('change', (event) => {
-    maxEnergyFilter = Number((event.currentTarget as HTMLInputElement).value)
+  const energyInput = app.querySelector<HTMLInputElement>('#energy-filter')
+  const updateEnergyThreshold = (value: number) => {
+    if (!Number.isInteger(value) || value < 0) return
+    const maximum = Number(energyInput?.max ?? 0)
+    energyThreshold = Math.min(value, maximum)
     render()
+  }
+
+  energyInput?.addEventListener('change', () => {
+    updateEnergyThreshold(Number(energyInput.value))
   })
 
-  app.querySelector<HTMLInputElement>('#power-filter')?.addEventListener('change', (event) => {
-    maxPowerFilter = Number((event.currentTarget as HTMLInputElement).value)
-    render()
+  app.querySelectorAll<HTMLButtonElement>('[data-energy-step]').forEach((button) => {
+    button.addEventListener('click', () => {
+      updateEnergyThreshold(energyThreshold + Number(button.dataset.energyStep))
+    })
   })
 
   app.querySelectorAll<HTMLButtonElement>('[data-filter]').forEach((button) => {
     button.addEventListener('click', () => {
-      selectedMechanic = button.dataset.filter as CardMechanic
+      const filter = button.dataset.filter
+      if (filter !== 'Hidden' && filter !== 'Reaction') return
+      selectedMechanic = filter
+      render()
+    })
+  })
+
+  app.querySelectorAll<HTMLButtonElement>('[data-reaction-filter]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const filter = button.dataset.reactionFilter
+      if (filter !== 'all' && filter !== 'action' && filter !== 'reaction') return
+      reactionFilter = filter
       render()
     })
   })
@@ -474,10 +524,10 @@ function render() {
       const card = cards.find((item) => item.id === button.dataset.card)
       if (!card) return
 
-      const key = countKey(legend, card)
+      const key = countKey(legend, card, selectedMechanic)
       const next = (counts[key] ?? 0) + (button.dataset.action === 'increase' ? 1 : -1)
       counts[key] = Math.max(0, next)
-      saveCounts()
+      saveSeenCounts(counts)
       render()
     })
   })
@@ -537,23 +587,29 @@ function render() {
   dialog?.addEventListener('click', (event) => {
     if (event.target === dialog) dialog.close()
   })
+  const privacyDialog = app.querySelector<HTMLDialogElement>('#privacy-modal')
+  app.querySelector<HTMLButtonElement>('#privacy-open')?.addEventListener('click', () => privacyDialog?.showModal())
+  app.querySelector<HTMLButtonElement>('#privacy-close')?.addEventListener('click', () => privacyDialog?.close())
+  privacyDialog?.addEventListener('click', (event) => {
+    if (event.target === privacyDialog) privacyDialog.close()
+  })
 }
 
 function renderLoadError(error: unknown) {
-  const message = error instanceof Error ? error.message : 'Error desconocido'
+  const message = error instanceof Error ? error.message : 'Unknown error'
   app.innerHTML = `
     <main class="error-state">
       <p class="eyebrow"><span>RIFTBOUND</span> / MATCHUP TRACKER</p>
-      <h1>No se pudieron cargar las cartas.</h1>
-      <p>${escapeHtml(message)} Comprueba tu conexión e inténtalo de nuevo.</p>
-      <button type="button" class="sort-button" id="retry-button">REINTENTAR</button>
+      <h1>Could not load cards.</h1>
+      <p>${escapeHtml(message)} Check your connection and try again.</p>
+      <button type="button" class="sort-button" id="retry-button">RETRY</button>
     </main>
   `
   app.querySelector<HTMLButtonElement>('#retry-button')?.addEventListener('click', loadData)
 }
 
 async function loadData() {
-  app.innerHTML = '<main class="loading-state"><p class="eyebrow"><span>RIFTBOUND</span> / MATCHUP TRACKER</p><h1>Cargando cartas e imágenes...</h1><p>Conectando con RiftCodex</p></main>'
+  app.innerHTML = '<main class="loading-state"><p class="eyebrow"><span>RIFTBOUND</span> / MATCHUP TRACKER</p><h1>Loading cards and images...</h1><p>Connecting to RiftCodex</p></main>'
 
   try {
     const data = await loadRiftboundData()
@@ -562,7 +618,7 @@ async function loadData() {
     selectedLegendId = legends[0]?.id ?? ''
     render()
   } catch (error) {
-    console.error('No se pudieron cargar los datos de RiftCodex.', error)
+    console.error('Could not load RiftCodex data.', error)
     renderLoadError(error)
   }
 }

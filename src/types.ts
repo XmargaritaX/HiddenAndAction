@@ -1,6 +1,6 @@
 export type DomainColor = 'Fury' | 'Calm' | 'Mind' | 'Body' | 'Chaos' | 'Order';
 
-export type CardMechanic = 'Hidden' | 'Reaction';
+export type CardMechanic = 'Hidden' | 'Action' | 'Reaction';
 
 export interface Card {
   id: string;
