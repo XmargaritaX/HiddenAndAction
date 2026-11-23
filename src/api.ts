@@ -28,7 +28,7 @@ interface ApiPage {
   pages: number
 }
 
-export interface RiftboundData extends RiftboundDataCache {}
+export type RiftboundData = RiftboundDataCache
 
 const domainColors: DomainColor[] = ['Fury', 'Calm', 'Mind', 'Body', 'Chaos', 'Order']
 let memoryCache: RiftboundData | undefined
@@ -121,18 +121,21 @@ function canonicalCardId(card: ApiCard): string {
     .toLocaleLowerCase()
     .replace(/[^a-z0-9]+/g, ' ')
     .trim()
-  const identity = [
+  return JSON.stringify([
     card.classification.type.toLowerCase(),
     card.classification.supertype?.toLowerCase() ?? '',
     name,
     [...card.classification.domain].sort().join(','),
-    card.metadata.signature || card.classification.supertype?.toLowerCase() === 'signature',
-    card.attributes.energy,
-    card.attributes.might,
-    card.attributes.power,
-    (card.text.plain ?? '').replace(/\s+/g, ' ').trim().toLocaleLowerCase(),
-  ]
-  return JSON.stringify(identity)
+    isApiSignature(card),
+  ])
+}
+
+function cardPreference(card: ApiCard): number {
+  const rulesText = card.text.plain?.trim() ?? ''
+  const hasUsableText = rulesText !== '' && rulesText.toLocaleUpperCase() !== '[NO TEXT]'
+  return (card.metadata.alternate_art ? 0 : 1_000_000)
+    + (hasUsableText ? rulesText.length : 0)
+    + (card.media.image_url ? 1 : 0)
 }
 
 function isApiSignature(card: ApiCard): boolean {
@@ -155,10 +158,13 @@ export function mapApiLegendToLegend(card: ApiCard, signatureCardId?: string): L
 
 export function mapApiCardToCard(card: ApiCard, legendTags: ReadonlySet<string> = new Set()): Card {
   const text = card.text.plain ?? ''
+  const rulesText = text.replace(/&quot;[\s\S]*?&quot;/gi, '')
   const mechanics: CardMechanic[] = []
-  if (/\[Hidden\]\s*\(Hide now\b/i.test(text)) mechanics.push('Hidden')
-  if (/\[Action\]\s*\(Play on your turn or in showdowns\.\)/i.test(text)) mechanics.push('Action')
-  if (/Play any time, even before spells and abilities resolve\./i.test(text)) mechanics.push('Reaction')
+  if (/\[Hidden\]/i.test(rulesText)) mechanics.push('Hidden')
+  if (/\[Action\]/i.test(rulesText)) mechanics.push('Action')
+  if (/\[Reaction\]\s*\(Play any time, even before spells and abilities resolve\./i.test(rulesText)) {
+    mechanics.push('Reaction')
+  }
 
   const signatureTag = isApiSignature(card)
     ? card.tags.find((tag) => legendTags.has(tag.toLocaleLowerCase()))
@@ -238,7 +244,8 @@ async function fetchPage(page: number): Promise<ApiPage> {
   if (!response.ok) throw new Error(`The card API responded with status ${response.status}.`)
 
   const value: unknown = await response.json()
-  if (!isRecord(value) || !Array.isArray(value.items) || typeof value.pages !== 'number') {
+  if (!isRecord(value) || !Array.isArray(value.items)
+    || typeof value.pages !== 'number' || !Number.isInteger(value.pages) || value.pages < 1) {
     throw new Error('The card API returned an invalid response.')
   }
 
@@ -262,7 +269,7 @@ async function fetchAndMapRiftboundData(): Promise<RiftboundData> {
   for (const card of allCards) {
     const key = canonicalCardId(card)
     const existing = uniqueCards.get(key)
-    if (!existing || (existing.metadata.alternate_art && !card.metadata.alternate_art)) {
+    if (!existing || cardPreference(card) > cardPreference(existing)) {
       uniqueCards.set(key, card)
     }
   }

@@ -240,20 +240,70 @@ footer { display: flex; align-items: flex-start; justify-content: space-between;
 .loading-state h1, .error-state h1 { font-size: clamp(36px, 6vw, 58px); letter-spacing: -2px; margin-bottom: 20px; }
 .loading-state p:last-child, .error-state p { color: var(--muted); line-height: 1.7; margin-bottom: 22px; }
 
+#app { max-width: 1900px; padding: 0 30px; }
+.topbar { height: 64px; }
+.brand-logo { width: 42px; height: 42px; }
+.workspace { display: grid; grid-template-columns: minmax(220px, 255px) minmax(0, 1fr); align-items: start; gap: 24px; }
+.matchup-panel { position: sticky; top: 12px; display: flex; flex-direction: column; gap: 14px; min-width: 0; margin-top: 20px; padding: 17px; overflow: visible; }
+.matchup-panel-heading { margin: 0; }
+.matchup-label { gap: 9px; font-size: 9px; }
+.step-number { font-size: 10px; }
+.legend-picker { padding: 0; }
+.picker-title { margin-bottom: 6px; font-size: 11px; }
+.legend-search-wrap input { padding: 10px 34px 10px 11px; font-size: 13px; }
+.search-icon { top: 5px; right: 10px; font-size: 21px; }
+.sidebar-legend { display: flex; flex-direction: column; align-items: stretch; gap: 11px; }
+.selected-legend-art { width: 164px; align-self: center; }
+.selected-legend-info h2 { margin: 5px 0 8px; font-size: 17px; }
+.selected-legend-kicker { font-size: 8px; }
+.legend-card-chips { gap: 5px; }
+.legend-card-chip { min-height: 24px; padding: 3px 6px; font-size: 9px; }
+.legend-domain-chip .domain-symbol { width: 16px; height: 16px; }
+.selected-legend-info .modal-tags { display: none; }
+.legend-card-description { margin-top: 8px; }
+.legend-card-description h3 { font-size: 11px; }
+.legend-card-description p { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 5; font-size: 10px; line-height: 1.4; }
+.legend-signature { margin-top: 9px; }
+.legend-signature > span { font-size: 8px; }
+.legend-signature button { display: grid; gap: 4px; padding: 6px 7px; font-size: 10px; }
+.legend-signature b { font-size: 8px; }
+.cards-section { min-width: 0; padding: 20px 0 32px; }
+.section-heading { align-items: center; }
+.section-heading .eyebrow { margin-bottom: 5px; font-size: 9px; }
+.section-heading h2 { font-size: 24px; }
+.sort-button { padding: 8px 10px; }
+.card-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; padding: 7px; border: 1px solid #393242; border-radius: 8px; background: #17141e; }
+.mechanic-tabs { width: auto; flex: 0 0 auto; display: inline-flex; gap: 3px; margin: 0; padding: 0; border: 0; background: transparent; }
+.mechanic-tab { min-height: 34px; justify-content: center; gap: 7px; padding: 0 9px; }
+.mechanic-tab-title { font-size: 11px; }
+.mechanic-tab-count { min-width: 20px; height: 18px; font-size: 9px; }
+.reaction-subfilters { gap: 2px; padding: 2px; }
+.subfilter-button { min-height: 30px; gap: 5px; padding: 0 7px; font-size: 10px; }
+.subfilter-button span { min-width: 17px; height: 16px; }
+.cost-filters { flex: 0 0 auto; display: flex; align-items: center; gap: 6px; max-width: none; }
+.cost-filter-title { font-size: 9px; }
+.energy-stepper { min-height: 34px; gap: 3px; padding: 2px; }
+.stepper-button { width: 26px; height: 26px; }
+.stepper-value { width: 32px; height: 26px; font-size: 13px; }
+.toolbar-sort { min-height: 34px; margin-left: auto; padding: 0 9px; font-size: 9px; }
+.results-summary { margin-top: 8px; padding-bottom: 6px; }
+.card-grid { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; margin-top: 12px; }
+.card-open { border-radius: 6px; }
+.seen-controls { padding-top: 5px; }
+.data-note { margin-top: 18px; }
+
 @media (max-width: 760px) {
   #app { padding: 0 24px; }
   .topbar { height: 65px; }
   .topbar-note { font-size: 8px; }
-  .intro { padding: 58px 0 32px; }
-  h1 { letter-spacing: -2.6px; }
+  .workspace { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .matchup-panel { position: relative; top: auto; margin-top: 15px; }
+  .sidebar-legend { display: grid; grid-template-columns: 90px minmax(0, 1fr); }
+  .selected-legend-art { width: 90px; }
+  .cards-section { padding-top: 26px; }
   .matchup-panel { padding: 23px 22px 24px; }
-  .matchup-layout { grid-template-columns: minmax(0, 1fr); gap: 20px; }
-  .legend-picker { padding-top: 0; }
-  .selected-legend-art { width: 118px; }
-  .reaction-toolbar { align-items: stretch; flex-direction: column; gap: 16px; }
-  .cost-filters { max-width: none; }
-  .section-heading { align-items: start; flex-direction: column; }
-  .cards-section { padding: 52px 0; }
+  .card-toolbar { gap: 6px; }
+  .toolbar-sort { margin-left: 0; }
   .card-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
   footer { flex-direction: column; }
   .footer-links { justify-content: flex-start; }
@@ -264,22 +314,22 @@ footer { display: flex; align-items: flex-start; justify-content: space-between;
   .brand-name { font-size: 9px; letter-spacing: .9px; }
   .topbar-note { font-size: 0; gap: 0; }
   .live-dot { width: 7px; height: 7px; }
-  .intro-copy { font-size: 13px; }
-  .desktop-break { display: none; }
-  .matchup-panel { padding: 19px 17px 20px; }
-  .matchup-panel-heading { margin-bottom: 18px; }
-  .matchup-panel-heading > p { margin-left: 23px; font-size: 12px; }
-  .selected-legend-art { width: 104px; }
-  .selected-legend { gap: 12px; }
-  .selected-legend-info h2 { font-size: 22px; }
+  .matchup-panel { padding: 16px; }
+  .selected-legend-art { width: 90px; }
+  .selected-legend-info h2 { font-size: 17px; }
   .legend-card-chip { min-height: 26px; padding: 3px 6px; font-size: 10px; }
-  .legend-card-description p { font-size: 11px; }
+  .legend-card-description p { font-size: 10px; }
   .domain-symbol { width: 21px; height: 21px; }
-  .cost-filters { grid-template-columns: minmax(0, 1fr); gap: 16px; }
-  .card-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
-  .mechanic-tab { padding: 0 10px; }
-  .subfilter-button { gap: 5px; padding: 0 7px; font-size: 10px; }
-  .results-summary { margin-top: 18px; }
+  .card-toolbar { gap: 5px; padding: 5px; }
+  .mechanic-tabs { flex: 1 1 auto; }
+  .mechanic-tab { flex: 1 1 0; }
+  .reaction-subfilters { flex: 1 1 auto; justify-content: center; }
+  .cost-filters { flex: 1 1 auto; justify-content: center; }
+  .toolbar-sort { margin-left: auto; }
+  .card-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+  .mechanic-tab { padding: 0 7px; }
+  .subfilter-button { gap: 4px; padding: 0 5px; font-size: 9px; }
+  .results-summary { margin-top: 8px; }
   footer { gap: 12px; font-size: 7px; }
   .footer-links { justify-content: flex-start; gap: 10px 14px; }
   .privacy-modal { padding: 48px 20px 22px; }

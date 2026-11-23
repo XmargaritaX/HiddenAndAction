@@ -12,7 +12,7 @@ interface CacheEnvelope {
 }
 
 const COUNTS_KEY = 'hidden-and-action-counts'
-const DATA_CACHE_KEY = 'hidden-and-action-riftbound-data-v3'
+const DATA_CACHE_KEY = 'hidden-and-action-riftbound-data-v9'
 const DATA_CACHE_TTL = 6 * 60 * 60 * 1000
 
 function isRecord(value: unknown): value is Record<string, unknown> {

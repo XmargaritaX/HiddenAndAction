@@ -128,15 +128,6 @@ function renderLegendCardDetails(legend: Legend, card: Card | undefined): string
     ? cards.find((candidate) => candidate.id === legend.signatureCardId)
     : undefined
   const name = card?.name ?? legend.name
-  const rarity = card?.rarity
-    ? `<span class="legend-card-chip">${escapeHtml(card.rarity)}</span>`
-    : ''
-  const domains = legend.colors.map((color) => `
-    <span class="legend-card-chip legend-domain-chip">
-      <img class="domain-symbol" src="${DOMAIN_ICON_URLS[color]}" alt="" />
-      ${escapeHtml(color)}
-    </span>
-  `).join('')
   const description = card?.effect
     ? `<section class="legend-card-description"><h3>Description</h3><p>${renderEffect(card.effect)}</p></section>`
     : ''
@@ -151,11 +142,6 @@ function renderLegendCardDetails(legend: Legend, card: Card | undefined): string
     <div class="selected-legend-info">
       <span class="selected-legend-kicker">SELECTED LEGEND</span>
       <h2>${escapeHtml(name)}</h2>
-      <div class="legend-card-chips">
-        <span class="legend-card-chip">Legend</span>
-        ${rarity}
-        ${domains}
-      </div>
       ${tags ? `<div class="modal-tags">${tags}</div>` : ''}
       ${description}
       ${signature}
@@ -303,87 +289,73 @@ function render() {
       <span class="topbar-note"><span class="live-dot"></span> MATCHUP GUIDE</span>
     </header>
 
-    <main>
-      <section class="intro">
-        <p class="eyebrow"><span>RIFTBOUND</span> / MATCHUP TRACKER</p>
-        <h1>Stay ahead of<br /><em>the response.</em></h1>
-        <p class="intro-copy">Explore the Hidden, Actions, and Reactions your opponent may have.<br class="desktop-break" /> Keep track of the cards you have already seen.</p>
-      </section>
-
-      <section class="matchup-panel" aria-label="Matchup selection">
+    <main class="workspace">
+      <aside class="matchup-panel" aria-label="Matchup selection">
         <div class="matchup-panel-heading">
-          <div class="matchup-label"><span class="step-number">01</span><label for="legend-search">CHOOSE YOUR OPPONENT'S LEGEND</label></div>
-          <p>Find a legend to see their possible Hidden cards and showdown plays.</p>
+          <div class="matchup-label"><span class="step-number">01</span><label for="legend-search">OPPONENT LEGEND</label></div>
         </div>
-        <div class="matchup-layout">
-          <div class="legend-picker">
-            <label class="picker-title" for="legend-search">Search legends</label>
-            <div class="legend-search-wrap">
-              <span class="search-icon" aria-hidden="true">⌕</span>
-              <input
-                id="legend-search"
-                type="search"
-                role="combobox"
-                aria-label="Search opponent legends"
-                aria-autocomplete="list"
-                aria-controls="legend-options"
-                aria-expanded="${legendSearchOpen}"
-                autocomplete="off"
-                placeholder="e.g. Ahri, Irelia..."
-                value="${escapeHtml(legendSearchOpen ? legendSearchQuery : legend.name)}"
-              />
-              <div class="legend-options" id="legend-options" role="listbox" ${legendSearchOpen ? '' : 'hidden'}>
-                ${renderLegendOptions(legendSearchOpen ? legendSearchQuery : '')}
-              </div>
+        <div class="legend-picker">
+          <label class="picker-title" for="legend-search">Choose a legend</label>
+          <div class="legend-search-wrap">
+            <span class="search-icon" aria-hidden="true">⌕</span>
+            <input
+              id="legend-search"
+              type="search"
+              role="combobox"
+              aria-label="Search opponent legends"
+              aria-autocomplete="list"
+              aria-controls="legend-options"
+              aria-expanded="${legendSearchOpen}"
+              autocomplete="off"
+              placeholder="Search legends..."
+              value="${escapeHtml(legendSearchOpen ? legendSearchQuery : legend.name)}"
+            />
+            <div class="legend-options" id="legend-options" role="listbox" ${legendSearchOpen ? '' : 'hidden'}>
+              ${renderLegendOptions(legendSearchOpen ? legendSearchQuery : '')}
             </div>
-            <p class="picker-hint">Type to filter the legend list.</p>
-          </div>
-          <div class="selected-legend">
-            <button type="button" class="selected-legend-art" data-open-art="legend:${escapeHtml(legend.id)}" aria-label="View ${escapeHtml(legend.name)} card details">
-              ${safeImageUrl(legend.imageUrl)
-                ? `<img data-image-fallback="legend" src="${escapeHtml(safeImageUrl(legend.imageUrl))}" alt="${escapeHtml(legend.name)} legend card" />`
-                : '<span class="matchup-card-missing">IMAGE UNAVAILABLE</span>'}
-              <span class="art-zoom" aria-hidden="true">↗</span>
-            </button>
-            ${renderLegendCardDetails(legend, legendCardFor(legend))}
           </div>
         </div>
-      </section>
+        <div class="sidebar-legend">
+          <button type="button" class="selected-legend-art" data-open-art="legend:${escapeHtml(legend.id)}" aria-label="View ${escapeHtml(legend.name)} card details">
+            ${safeImageUrl(legend.imageUrl)
+              ? `<img data-image-fallback="legend" src="${escapeHtml(safeImageUrl(legend.imageUrl))}" alt="${escapeHtml(legend.name)} legend card" />`
+              : '<span class="matchup-card-missing">IMAGE UNAVAILABLE</span>'}
+            <span class="art-zoom" aria-hidden="true">↗</span>
+          </button>
+          ${renderLegendCardDetails(legend, legendCardFor(legend))}
+        </div>
+      </aside>
 
       <section class="cards-section">
         <div class="section-heading">
-          <div><p class="eyebrow"><span>02</span> / POSSIBLE CARDS</p><h2>What could they have?</h2></div>
-          <button type="button" class="sort-button ${sortBySeen ? 'is-active' : ''}" id="sort-button"><span class="sort-icon">↕</span> ${sortBySeen ? 'MOST SEEN' : 'SORT: COST'}</button>
+          <div><p class="eyebrow"><span>02</span> / MATCHUP</p><h2>Possible cards</h2></div>
         </div>
-        <div class="mechanic-tabs" role="tablist" aria-label="Card type">
-          <button type="button" class="mechanic-tab mechanic-tab-hidden ${selectedMechanic === 'Hidden' ? 'is-active' : ''}" data-filter="Hidden" role="tab" aria-selected="${selectedMechanic === 'Hidden'}">
-            <span class="mechanic-tab-title">Hidden</span>
-            <span class="mechanic-tab-count">${possibleCards.filter((card) => card.mechanics.includes('Hidden')).length}</span>
-          </button>
-          <button type="button" class="mechanic-tab mechanic-tab-reaction ${selectedMechanic === 'Reaction' ? 'is-active' : ''}" data-filter="Reaction" role="tab" aria-selected="${selectedMechanic === 'Reaction'}">
-            <span class="mechanic-tab-title">Reactions</span>
-            <span class="mechanic-tab-count">${mechanicCards.length}</span>
-          </button>
-        </div>
-        ${selectedMechanic === 'Reaction' ? `<div class="reaction-toolbar">
-          <div class="reaction-subfilters" role="group" aria-label="Filter Actions and Reactions">
+        <div class="card-toolbar">
+          <div class="mechanic-tabs" role="tablist" aria-label="Card type">
+            <button type="button" class="mechanic-tab mechanic-tab-hidden ${selectedMechanic === 'Hidden' ? 'is-active' : ''}" data-filter="Hidden" role="tab" aria-selected="${selectedMechanic === 'Hidden'}">
+              <span class="mechanic-tab-title">Hidden</span>
+              <span class="mechanic-tab-count">${possibleCards.filter((card) => card.mechanics.includes('Hidden')).length}</span>
+            </button>
+            <button type="button" class="mechanic-tab mechanic-tab-reaction ${selectedMechanic === 'Reaction' ? 'is-active' : ''}" data-filter="Reaction" role="tab" aria-selected="${selectedMechanic === 'Reaction'}">
+              <span class="mechanic-tab-title">Reactions</span>
+              <span class="mechanic-tab-count">${mechanicCards.length}</span>
+            </button>
+          </div>
+          ${selectedMechanic === 'Reaction' ? `<div class="reaction-subfilters" role="group" aria-label="Filter Actions and Reactions">
             <button type="button" class="subfilter-button ${reactionFilter === 'all' ? 'is-active' : ''}" data-reaction-filter="all">Both <span>${mechanicCards.length}</span></button>
             <button type="button" class="subfilter-button ${reactionFilter === 'action' ? 'is-active' : ''}" data-reaction-filter="action">Actions <span>${mechanicCards.filter((card) => card.mechanics.includes('Action')).length}</span></button>
             <button type="button" class="subfilter-button ${reactionFilter === 'reaction' ? 'is-active' : ''}" data-reaction-filter="reaction">Reactions <span>${mechanicCards.filter((card) => card.mechanics.includes('Reaction')).length}</span></button>
           </div>
           <div class="cost-filters" aria-label="Filter by energy cost">
-            <div class="cost-filter-group energy-filter-group">
-              <span class="cost-filter-title" id="energy-filter-title">Energy cost</span>
-              <div class="energy-stepper" role="group" aria-labelledby="energy-filter-title">
-                <span class="energy-comparator" aria-hidden="true">≤</span>
-                <button type="button" class="stepper-button" data-energy-step="-1" aria-label="Decrease energy threshold" ${energyThreshold === 0 ? 'disabled' : ''}>−</button>
-                <input id="energy-filter" class="stepper-value" type="number" min="0" max="${maxEnergyThreshold}" step="1" value="${energyThreshold}" aria-label="Maximum energy cost; zero includes any cost" />
-                <button type="button" class="stepper-button" data-energy-step="1" aria-label="Increase energy threshold" ${energyThreshold >= maxEnergyThreshold ? 'disabled' : ''}>+</button>
-              </div>
-              <p class="filter-hint">0 = any energy cost; otherwise, cards must cost this amount or less.</p>
+            <span class="cost-filter-title" id="energy-filter-title">Energy ≤</span>
+            <div class="energy-stepper" role="group" aria-labelledby="energy-filter-title" title="0 = any energy cost">
+              <button type="button" class="stepper-button" data-energy-step="-1" aria-label="Decrease energy threshold" ${energyThreshold === 0 ? 'disabled' : ''}>−</button>
+              <input id="energy-filter" class="stepper-value" type="number" min="0" max="${maxEnergyThreshold}" step="1" value="${energyThreshold}" aria-label="Maximum energy cost; zero includes any cost" />
+              <button type="button" class="stepper-button" data-energy-step="1" aria-label="Increase energy threshold" ${energyThreshold >= maxEnergyThreshold ? 'disabled' : ''}>+</button>
             </div>
-          </div>
-        </div>` : ''}
+          </div>` : ''}
+          <button type="button" class="sort-button toolbar-sort ${sortBySeen ? 'is-active' : ''}" id="sort-button" aria-label="${sortBySeen ? 'Sorted by most seen; click to sort by cost' : 'Sorted by cost; click to sort by most seen'}"><span class="sort-icon">↕</span> ${sortBySeen ? 'SEEN' : 'COST'}</button>
+        </div>
         <div class="results-summary" aria-live="polite"><span>${filteredCards.length} ${filteredCards.length === 1 ? 'possible card' : 'possible cards'}</span><span>${selectedMechanic === 'Hidden' ? 'HIDDEN WINDOW' : reactionFilter === 'all' ? 'ACTIONS + REACTIONS' : reactionFilter === 'action' ? 'ACTIONS' : 'REACTIONS'}</span></div>
         <div class="card-grid">
           ${filteredCards.length ? filteredCards.map((card) => renderCard(card, legend, selectedMechanic)).join('') : '<div class="no-cards">No cards of this type are available for this legend.</div>'}
@@ -396,7 +368,7 @@ function render() {
       <nav class="footer-links" aria-label="Site information">
         <a href="https://github.com/XmargaritaX/HiddenAndAction/issues/new" target="_blank" rel="noreferrer">Report a bug</a>
         <button type="button" id="privacy-open">Privacy</button>
-        <span>Card data: RiftCodex</span>
+        <span>Card data: Community API</span>
         <span>© ${new Date().getFullYear()} Hidden & Reaction</span>
       </nav>
     </footer>
@@ -492,6 +464,10 @@ function render() {
   }
 
   energyInput?.addEventListener('change', () => {
+    if (!energyInput.value.trim()) {
+      energyInput.value = String(energyThreshold)
+      return
+    }
     updateEnergyThreshold(Number(energyInput.value))
   })
 
@@ -571,7 +547,7 @@ function render() {
 
       content.innerHTML = `
         <div class="art-modal">
-          <img class="modal-card-image" src="${escapeHtml(imageUrl)}" alt="${escapeHtml(name)}" />
+          <img class="modal-card-image" data-image-fallback="modal" src="${escapeHtml(imageUrl)}" alt="${escapeHtml(name)}" />
           <div class="modal-card-details"><h2>${escapeHtml(name)}</h2>${legendArt ? `<div class="card-colors">${renderColors(legendArt.colors)}</div>` : ''}</div>
         </div>
       `
@@ -609,7 +585,7 @@ function renderLoadError(error: unknown) {
 }
 
 async function loadData() {
-  app.innerHTML = '<main class="loading-state"><p class="eyebrow"><span>RIFTBOUND</span> / MATCHUP TRACKER</p><h1>Loading cards and images...</h1><p>Connecting to RiftCodex</p></main>'
+  app.innerHTML = '<main class="loading-state"><p class="eyebrow"><span>RIFTBOUND</span> / MATCHUP TRACKER</p><h1>Loading the card catalog...</h1><p>Connecting to the community Riftbound API</p></main>'
 
   try {
     const data = await loadRiftboundData()

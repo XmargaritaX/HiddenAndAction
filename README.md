@@ -17,7 +17,7 @@ To run a production build:
 npm run build
 ```
 
-Card data and image URLs are loaded from the [community Riftbound API](https://github.com/KalimbaPro/riftbound-api), including Radiance data from the official gallery. Normalized card data is cached in memory and in local storage for six hours; card images are loaded directly from the URLs provided by the API and are not downloaded by this app. Seen-card counters are also stored in your browser's local storage.
+Card data and image URLs are loaded from one endpoint of the [community Riftbound API](https://github.com/KalimbaPro/riftbound-api), including Radiance data from the official gallery. The app fetches its paginated catalog from that endpoint, normalizes it once, and caches the result in memory and in local storage for six hours. Card images are loaded directly from the returned URLs; domain icons, glyphs, and fonts are separate static assets, not additional card-data APIs. Seen-card counters are stored in your browser's local storage.
 
 ## Privacy
 
