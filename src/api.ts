@@ -160,9 +160,13 @@ export function mapApiCardToCard(card: ApiCard, legendTags: ReadonlySet<string> 
   const text = card.text.plain ?? ''
   const rulesText = text.replace(/&quot;[\s\S]*?&quot;/gi, '')
   const mechanics: CardMechanic[] = []
-  if (/\[Hidden\]/i.test(rulesText)) mechanics.push('Hidden')
-  if (/\[Action\]/i.test(rulesText)) mechanics.push('Action')
-  if (/\[Reaction\]\s*\(Play any time, even before spells and abilities resolve\./i.test(rulesText)) {
+  if (/\[Hidden\]\s*\(Hide now for\s+(?::rb_rune_rainbow:|!\[rainbow\]\([^)]*\))\s+to react with later for\s+(?::rb_energy_0:|0)\.\)/i.test(rulesText)) {
+    mechanics.push('Hidden')
+  }
+  if (/\[Action\]\s*\(Play on your turn or in showdowns\.\)|You may play me as a \[Action\]/i.test(rulesText)) {
+    mechanics.push('Action')
+  }
+  if (/\[Reaction\]\s*\(Play any time, even before spells and abilities resolve\.\)|You may play me as a \[Reaction\]/i.test(rulesText)) {
     mechanics.push('Reaction')
   }
 

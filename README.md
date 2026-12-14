@@ -19,11 +19,19 @@ npm run build
 
 Card data and image URLs are loaded from one endpoint of the [community Riftbound API](https://github.com/KalimbaPro/riftbound-api), including Radiance data from the official gallery. The app fetches its paginated catalog from that endpoint, normalizes it once, and caches the result in memory and in local storage for six hours. Card images are loaded directly from the returned URLs; domain icons, glyphs, and fonts are separate static assets, not additional card-data APIs.
 
-The Vite development server also provides a local-only tracking endpoint. Seen counts (stored separately for Hidden and Reactions) and favorites are automatically written to `data/card-tracking.json`, grouped by legend ID and card ID. Existing counters in browser storage are imported on first launch. The JSON file is created when the app first starts and is ignored by Git so personal tracking data is not committed.
+To manually hide individual cards from all matchup lists, add their API IDs to `HIDDEN_CARD_IDS` in `src/card-exclusions.ts`. It currently excludes Ember Monk and the Seal cards, whose rules text contains mechanic markers that should not make them playable as Hidden or Reactions. Actions and Reactions are identified from their timing reminder or the explicit “You may play me as a [Action/Reaction]” rule; Hidden still requires its complete hide timing reminder.
+
+Seen counts (stored separately for Hidden and Reactions), favorites, and the selected theme are saved in each visitor's browser storage. Friends can use the same hosted site, but their counters and favorites remain private to their own browser and do not sync between devices. Existing seen counters in browser storage are imported on first launch.
+
+The built-in popular favorites are fixed per opponent legend in `src/base-favorites.ts`, split into `popularHidden` and `popularReactions` arrays. Actions and Reactions both go in `popularReactions`. The initial lists use RiftDecks' [Radiance Post-Ban metagame](https://riftdecks.com/legends?metagame_id=6), selecting eligible cards classified as Core or Flex with at least 35% presence for that legend. Entries from Ezreal onward are supplemented with eligible cards from the best-placing available deck in [RiftDecks metagame 5 over the last month](https://riftdecks.com/legends?metagame_id=5&minimum_players=&date_range=last_month&top_percent=&relevance=&hide_banned=0&start_date=&end_date=), including the sideboard; event size breaks ties. Legends without an available decklist remain unchanged. These favorites are always shown first and marked “POPULAR”; visitors can still add their own favorites separately.
 
 ## Privacy
 
-The app does not use accounts, analytics, or advertising cookies. Tracking data is stored by the local development server on this computer and is not sent to a remote app server. Card data, images, and fonts are requested from their respective providers.
+The app does not use accounts, analytics, or advertising cookies. Tracking data and the selected color theme are stored in the visitor's browser and are not sent to an app server. Card data, images, and fonts are requested from their respective providers.
+
+## Deployment
+
+The app is a static Vite site and can be hosted on a service such as Netlify or Vercel. Connect this GitHub repository and set the build command to `npm run build` and the publish/output directory to `dist`. Once the deployment finishes, share the URL; visitors can open it in a browser without installing anything.
 
 ## Bug reports
 

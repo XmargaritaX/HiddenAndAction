@@ -1,16 +1,20 @@
 import './style.css'
 import { loadRiftboundData } from './api'
+import { isBaseFavoriteForLegend } from './base-favorites'
+import { HIDDEN_CARD_IDS } from './card-exclusions'
 import { DOMAIN_ICON_URLS } from './domain-icons'
 import {
   createEmptyCardTrackingFile,
   hasMigratedSeenCounts,
   importLegacySeenCounts,
-  loadCardTrackingFile,
+  loadColorTheme,
+  loadCardTracking,
   loadSeenCounts,
   markSeenCountsMigrated,
-  saveCardTrackingFile,
+  saveColorTheme,
+  saveCardTracking,
 } from './storage'
-import type { CardTrackingFile, CardTrackingRecord } from './storage'
+import type { CardTrackingFile, CardTrackingRecord, ColorTheme } from './storage'
 import type { Card, CardMechanic, Legend } from './types'
 
 type ReactionFilter = 'all' | 'action' | 'reaction'
@@ -25,6 +29,12 @@ function getApp(): HTMLDivElement {
 const app = getApp()
 const RIOT_GLYPH_BASE = 'https://assetcdn.rgpub.io/public/live/riot-shared/player-experiences/riot-glyphs/rb/latest'
 
+function applyColorTheme(): void {
+  document.documentElement.dataset.theme = colorTheme
+  const themeColor = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]')
+  if (themeColor) themeColor.content = colorTheme === 'dark' ? '#121018' : '#f5f2f8'
+}
+
 let trackingData: CardTrackingFile = createEmptyCardTrackingFile()
 let cards: Card[] = []
 let legends: Legend[] = []
@@ -35,9 +45,12 @@ let sortBySeen = true
 let legendSearchOpen = false
 let legendSearchQuery = ''
 let energyThreshold = 0
+let colorTheme: ColorTheme = loadColorTheme()
 let saveStatus: SaveStatus = 'ready'
 let trackingRevision = 0
 let saveQueue: Promise<void> = Promise.resolve()
+
+applyColorTheme()
 
 function escapeHtml(value: string): string {
   return value.replace(/[&<>"']/g, (character) => ({
@@ -94,13 +107,15 @@ function updateSaveStatus(status: SaveStatus): void {
   if (!indicator) return
 
   indicator.dataset.state = status
-  indicator.textContent = status === 'saving'
-    ? 'SAVING JSON'
+  const label = indicator.querySelector<HTMLSpanElement>('.save-status-label')
+  if (!label) return
+  label.textContent = status === 'saving'
+    ? 'SAVING'
     : status === 'saved'
-      ? 'JSON SAVED'
+      ? 'SAVED'
       : status === 'error'
         ? 'SAVE ERROR'
-        : 'LOCAL JSON'
+        : 'BROWSER'
 }
 
 function persistTrackingData(): void {
@@ -119,7 +134,7 @@ function persistTrackingData(): void {
   }
   updateSaveStatus('saving')
   saveQueue = saveQueue
-    .then(() => saveCardTrackingFile(snapshot))
+    .then(() => saveCardTracking(snapshot))
     .then(() => {
       if (revision === trackingRevision) updateSaveStatus('saved')
     })
@@ -233,6 +248,7 @@ function renderLegendOptions(query: string): string {
 
 function renderCard(card: Card, legend: Legend, mechanic: CardMechanic): string {
   const record = getTrackingRecord(legend.id, card.id)
+  const isBaseFavorite = isBaseFavoriteForLegend(legend.id, card.name, mechanic)
   const seen = getSeenCount(legend.id, card.id, mechanic)
   const imageUrl = safeImageUrl(card.imageUrl)
   const image = imageUrl
@@ -240,12 +256,13 @@ function renderCard(card: Card, legend: Legend, mechanic: CardMechanic): string 
     : '<div class="card-image card-image-missing" aria-label="Image unavailable">NO<br />IMAGE</div>'
 
   return `
-    <article class="card">
+    <article class="card ${isBaseFavorite ? 'is-base-favorite' : ''}">
+      ${isBaseFavorite ? '<span class="base-favorite-badge">POPULAR</span>' : ''}
       <button class="card-open" type="button" data-open-card="${escapeHtml(card.id)}" aria-label="View ${escapeHtml(card.name)} card">
         ${image}
       </button>
       <div class="seen-controls">
-        <button type="button" class="favorite-button ${record.favorite ? 'is-favorite' : ''}" data-favorite="${escapeHtml(card.id)}" aria-label="${record.favorite ? 'Remove' : 'Mark'} ${escapeHtml(card.name)} as a favorite" aria-pressed="${record.favorite}" title="${record.favorite ? 'Remove favorite' : 'Mark as favorite'}">${record.favorite ? '★' : '☆'}</button>
+        <button type="button" class="favorite-button ${isBaseFavorite || record.favorite ? 'is-favorite' : ''}" data-favorite="${escapeHtml(card.id)}" aria-label="${isBaseFavorite ? 'Popular base favorite' : record.favorite ? 'Remove' : 'Mark'} ${escapeHtml(card.name)} as a favorite" aria-pressed="${isBaseFavorite || record.favorite}" title="${isBaseFavorite ? 'Popular base favorite' : record.favorite ? 'Remove favorite' : 'Mark as favorite'}" ${isBaseFavorite ? 'disabled' : ''}>${isBaseFavorite || record.favorite ? '★' : '☆'}</button>
         <div class="counter-controls">
           <button type="button" class="count-button" data-action="decrease" data-card="${escapeHtml(card.id)}" aria-label="Decrease times seen for ${escapeHtml(card.name)}" ${seen === 0 ? 'disabled' : ''}>−</button>
           <output aria-label="Times seen">${seen}</output>
@@ -319,6 +336,8 @@ function render() {
   }
 
   const possibleCards = cards.filter((card) =>
+    !HIDDEN_CARD_IDS.has(card.id)
+    &&
     !card.isBanned
     &&
     card.mechanics.length > 0
@@ -337,6 +356,14 @@ function render() {
     : subtypeCards
   const filteredCards = costFilteredCards
     .sort((a, b) => {
+      const baseFavoriteDifference = Number(isBaseFavoriteForLegend(legend.id, b.name, selectedMechanic))
+        - Number(isBaseFavoriteForLegend(legend.id, a.name, selectedMechanic))
+      if (baseFavoriteDifference !== 0) return baseFavoriteDifference
+
+      const favoriteDifference = Number(getTrackingRecord(legend.id, b.id).favorite)
+        - Number(getTrackingRecord(legend.id, a.id).favorite)
+      if (favoriteDifference !== 0) return favoriteDifference
+
       if (sortBySeen) return getSeenCount(legend.id, b.id, selectedMechanic)
         - getSeenCount(legend.id, a.id, selectedMechanic)
         || a.cost - b.cost || a.name.localeCompare(b.name)
@@ -345,8 +372,22 @@ function render() {
 
   app.innerHTML = `
     <header class="topbar">
-      <a class="brand" href="#" aria-label="Hidden & Reaction home"><img class="brand-logo" src="/brand-logo.png" alt="" aria-hidden="true" /><span class="brand-name">HIDDEN <i>&</i> REACTION</span></a>
-      <span class="topbar-note"><span class="live-dot"></span> MATCHUP GUIDE <span class="save-status" id="save-status" data-state="${saveStatus}" aria-live="polite">${saveStatus === 'ready' ? 'LOCAL JSON' : saveStatus === 'saving' ? 'SAVING JSON' : saveStatus === 'saved' ? 'JSON SAVED' : 'SAVE ERROR'}</span></span>
+      <a class="brand" href="#" aria-label="Hidden & Reaction home">
+        <span class="brand-mark"><img class="brand-logo" src="/brand-logo.png" alt="" aria-hidden="true" /></span>
+        <span class="brand-copy"><span class="brand-name">HIDDEN <i>&</i> REACTION</span><span class="brand-caption">RIFTBOUND MATCHUP TRACKER</span></span>
+      </a>
+      <div class="topbar-actions">
+        <span class="save-status" id="save-status" data-state="${saveStatus}" aria-live="polite">
+          <span class="save-status-dot" aria-hidden="true"></span>
+          <span class="save-status-label">${saveStatus === 'ready' ? 'BROWSER' : saveStatus === 'saving' ? 'SAVING' : saveStatus === 'saved' ? 'SAVED' : 'SAVE ERROR'}</span>
+        </span>
+        <button type="button" class="theme-toggle" id="theme-toggle" aria-label="Switch to ${colorTheme === 'dark' ? 'light' : 'dark'} theme" aria-pressed="${colorTheme === 'light'}" title="Switch to ${colorTheme === 'dark' ? 'light' : 'dark'} theme">
+          ${colorTheme === 'dark'
+            ? '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/></svg>'
+            : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.2 15.4A8.5 8.5 0 0 1 8.6 3.8 8.5 8.5 0 1 0 20.2 15.4Z"/></svg>'}
+          <span>${colorTheme === 'dark' ? 'Light' : 'Dark'} mode</span>
+        </button>
+      </div>
     </header>
 
     <main class="workspace">
@@ -420,7 +461,7 @@ function render() {
         <div class="card-grid">
           ${filteredCards.length ? filteredCards.map((card) => renderCard(card, legend, selectedMechanic)).join('') : '<div class="no-cards">No cards of this type are available for this legend.</div>'}
         </div>
-        <p class="data-note"><span>i</span> Card data and images are provided by the <a href="https://github.com/KalimbaPro/riftbound-api" target="_blank" rel="noreferrer">community Riftbound API</a>, including Radiance cards from the official gallery. Your counters and favorites are saved locally in <code>data/card-tracking.json</code>.</p>
+        <p class="data-note"><span>i</span> Card data and images are provided by the <a href="https://github.com/KalimbaPro/riftbound-api" target="_blank" rel="noreferrer">community Riftbound API</a>, including Radiance cards from the official gallery. Your counters and favorites are saved in this browser.</p>
       </section>
     </main>
     <footer>
@@ -441,12 +482,19 @@ function render() {
       <div class="privacy-content">
         <p class="eyebrow"><span>HIDDEN & REACTION</span> / SITE INFORMATION</p>
         <h2 id="privacy-title">Privacy</h2>
-        <p>Your seen-card counters and favorites are saved in the local <code>data/card-tracking.json</code> file by the development server running on this computer. They are not sent to a remote server.</p>
+        <p>Your seen-card counters, favorites, and theme are saved in this browser and are not shared with other visitors or sent to an app server. They do not sync between devices or browsers.</p>
         <p>This app does not use accounts, analytics, or advertising cookies. It requests card data from the community Riftbound API and loads card images and fonts from their respective providers. Those providers may receive standard connection information when your browser makes a request.</p>
         <p>To report a bug, use <a href="https://github.com/XmargaritaX/HiddenAndAction/issues/new" target="_blank" rel="noreferrer">GitHub Issues</a>.</p>
       </div>
     </dialog>
   `
+
+  app.querySelector<HTMLButtonElement>('#theme-toggle')?.addEventListener('click', () => {
+    colorTheme = colorTheme === 'dark' ? 'light' : 'dark'
+    applyColorTheme()
+    saveColorTheme(colorTheme)
+    render()
+  })
 
   const legendInput = app.querySelector<HTMLInputElement>('#legend-search')
   const legendOptions = app.querySelector<HTMLDivElement>('#legend-options')
@@ -652,7 +700,7 @@ function renderLoadError(error: unknown) {
     <main class="error-state">
       <p class="eyebrow"><span>RIFTBOUND</span> / MATCHUP TRACKER</p>
       <h1>Could not load the tracker.</h1>
-      <p>${escapeHtml(message)} Check the local server and your connection, then try again.</p>
+      <p>${escapeHtml(message)} Check your browser storage and internet connection, then try again.</p>
       <button type="button" class="sort-button" id="retry-button">RETRY</button>
     </main>
   `
@@ -660,20 +708,17 @@ function renderLoadError(error: unknown) {
 }
 
 async function loadData() {
-  app.innerHTML = '<main class="loading-state"><p class="eyebrow"><span>RIFTBOUND</span> / MATCHUP TRACKER</p><h1>Loading the card catalog...</h1><p>Connecting to the community Riftbound API and local tracking file</p></main>'
+  app.innerHTML = '<main class="loading-state"><p class="eyebrow"><span>RIFTBOUND</span> / MATCHUP TRACKER</p><h1>Loading the card catalog...</h1><p>Connecting to the community Riftbound API</p></main>'
 
   try {
-    const [data, savedTracking] = await Promise.all([
-      loadRiftboundData(),
-      loadCardTrackingFile(),
-    ])
+    const data = await loadRiftboundData()
     cards = data.cards
     legends = data.legends
     selectedLegendId = legends[0]?.id ?? ''
-    trackingData = savedTracking
+    trackingData = loadCardTracking()
     if (!hasMigratedSeenCounts()) {
       importLegacySeenCounts(trackingData, loadSeenCounts())
-      await saveCardTrackingFile(trackingData)
+      saveCardTracking(trackingData)
       markSeenCountsMigrated()
     }
     saveStatus = 'saved'

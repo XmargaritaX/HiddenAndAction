@@ -1,6 +1,7 @@
 import type { Card, CardMechanic, Legend } from './types'
 
 export type SeenCounts = Record<string, number>
+export type ColorTheme = 'dark' | 'light'
 export interface CardTrackingRecord {
   hidden: number
   reactions: number
@@ -23,8 +24,10 @@ interface CacheEnvelope {
 }
 
 const COUNTS_KEY = 'hidden-and-action-counts'
-const COUNTS_MIGRATED_KEY = 'hidden-and-action-counts-migrated-to-file'
-const DATA_CACHE_KEY = 'hidden-and-action-riftbound-data-v9'
+const COUNTS_MIGRATED_KEY = 'hidden-and-action-counts-migrated-to-browser'
+const THEME_KEY = 'hidden-and-action-theme'
+const TRACKING_KEY = 'hidden-and-action-tracking-v1'
+const DATA_CACHE_KEY = 'hidden-and-action-riftbound-data-v13'
 const DATA_CACHE_TTL = 6 * 60 * 60 * 1000
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -67,6 +70,23 @@ export function markSeenCountsMigrated(): void {
   }
 }
 
+export function loadColorTheme(): ColorTheme {
+  try {
+    return localStorage.getItem(THEME_KEY) === 'light' ? 'light' : 'dark'
+  } catch (error) {
+    console.error('Could not load the saved color theme.', error)
+    return 'dark'
+  }
+}
+
+export function saveColorTheme(theme: ColorTheme): void {
+  try {
+    localStorage.setItem(THEME_KEY, theme)
+  } catch (error) {
+    console.error('Could not save the selected color theme.', error)
+  }
+}
+
 export function createEmptyCardTrackingFile(): CardTrackingFile {
   return { version: 1, legends: {} }
 }
@@ -93,31 +113,18 @@ function normalizeCardTrackingFile(value: unknown): CardTrackingFile | undefined
   return { version: 1, legends }
 }
 
-export async function loadCardTrackingFile(): Promise<CardTrackingFile> {
-  const response = await fetch('/api/tracking')
-  if (!response.ok) {
-    throw new Error(`Local tracking file could not be loaded (HTTP ${response.status}).`)
-  }
+export function loadCardTracking(): CardTrackingFile {
+  const saved = localStorage.getItem(TRACKING_KEY)
+  if (!saved) return createEmptyCardTrackingFile()
 
-  if (!response.headers.get('content-type')?.includes('application/json')) {
-    throw new Error('The local tracking API is not active. Stop other app servers and restart this app with npm run dev.')
-  }
-
-  const data: unknown = await response.json()
+  const data: unknown = JSON.parse(saved)
   const tracking = normalizeCardTrackingFile(data)
-  if (!tracking) throw new Error('The local tracking file has an invalid format.')
+  if (!tracking) throw new Error('The saved browser tracking data has an invalid format.')
   return tracking
 }
 
-export async function saveCardTrackingFile(tracking: CardTrackingFile): Promise<void> {
-  const response = await fetch('/api/tracking', {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(tracking),
-  })
-  if (!response.ok) {
-    throw new Error(`Local tracking file could not be saved (HTTP ${response.status}).`)
-  }
+export function saveCardTracking(tracking: CardTrackingFile): void {
+  localStorage.setItem(TRACKING_KEY, JSON.stringify(tracking))
 }
 
 export function importLegacySeenCounts(
