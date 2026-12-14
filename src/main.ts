@@ -373,7 +373,7 @@ function render() {
   app.innerHTML = `
     <header class="topbar">
       <a class="brand" href="#" aria-label="Hidden & Reaction home">
-        <span class="brand-mark"><img class="brand-logo" src="/brand-logo.png" alt="" aria-hidden="true" /></span>
+        <span class="brand-mark"><img class="brand-logo" src="${import.meta.env.BASE_URL}brand-logo.png" alt="" aria-hidden="true" /></span>
         <span class="brand-copy"><span class="brand-name">HIDDEN <i>&</i> REACTION</span><span class="brand-caption">RIFTBOUND MATCHUP TRACKER</span></span>
       </a>
       <div class="topbar-actions">

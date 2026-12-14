@@ -31,7 +31,9 @@ The app does not use accounts, analytics, or advertising cookies. Tracking data 
 
 ## Deployment
 
-The app is a static Vite site and can be hosted on a service such as Netlify or Vercel. Connect this GitHub repository and set the build command to `npm run build` and the publish/output directory to `dist`. Once the deployment finishes, share the URL; visitors can open it in a browser without installing anything.
+The app is configured for GitHub Pages at <https://xmargaritax.github.io/HiddenAndAction/>. The GitHub Actions workflow builds the static site and deploys the `dist` directory whenever changes are pushed to `main`.
+
+To enable deployment, open the repository's **Settings → Pages** and set **Build and deployment → Source** to **GitHub Actions**. After pushing these changes to `main`, follow the **Deploy to GitHub Pages** workflow under **Actions**. When it succeeds, share the URL above; each visitor's tracking data and favorites stay in their own browser.
 
 ## Bug reports
 
